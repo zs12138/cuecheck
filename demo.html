@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cuecheck · The cut that came back</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f5ee;color:#193833;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(96%,980px);margin:0 auto;padding:24px 12px 42px}
+header,section,.summary,.controls{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #bbc6bc;padding-bottom:15px;font-weight:700;letter-spacing:.08em}
+h1{font:clamp(32px,5vw,58px)/1.1 Georgia,serif;letter-spacing:-.035em;margin:30px 0 10px}
+p{margin:8px 0 18px;max-width:820px}button{font:inherit;background:transparent;color:inherit;border:1px solid #899f95;border-radius:7px;padding:6px 12px;cursor:pointer}
+button[aria-pressed=true],button:hover{background:#193833;color:white}
+.controls{justify-content:start;gap:6px;font-size:14px}
+article{background:#102e2b;color:#f6f3e9;border-radius:16px;padding:24px;margin:20px 0}
+.summary{margin-bottom:20px}strong{font:600 32px monospace;color:#ffb390}
+.lane{display:grid;grid-template-columns:100px 1fr;align-items:center;margin:9px 0;font-size:14px}
+.track{height:33px;position:relative;background:repeating-linear-gradient(to right,#ffffff16 0 1px,transparent 1px 16.66667%),#ffffff09;border-radius:4px}
+i{position:absolute;top:6px;bottom:6px;border-radius:2px;background:#529988}
+i.mask{background:repeating-linear-gradient(120deg,#efe5c7 0 2px,#59756b 2px 5px);top:3px;bottom:3px}
+i.risk{background:#ff9163;top:1px;bottom:1px}
+.axis{margin-left:100px;display:flex;justify-content:space-between;color:#abc6bc;font:12px monospace}
+small{display:block;color:#4f655c;margin-top:14px}article small{color:#c3d6ce}
+details{border-top:1px solid #b7c3ba;margin-top:12px;padding:12px 0}summary{cursor:pointer;font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 monospace}
+#note{white-space:pre-line}#where{font-family:monospace;font-size:15px}#answer{font-size:17px}
+@media(max-width:600px){.lane{grid-template-columns:75px 1fr}.axis{margin-left:75px}article{padding:14px}.controls{font-size:13px}}
+</style>
+<main><header><span>◒ CUECHECK　 /　 01</span><button id="lang">中文</button></header>
+<h1 id="title"></h1><p id="intro"></p><div id="modes" class="controls"></div>
+<article><div class="summary" aria-live="polite"><strong id="count"></strong><span id="where"></span></div>
+<div id="tracks"></div><div class="axis"><span>0 s</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6 s</span></div>
+<small id="legend"></small></article>
+<p id="answer"></p><div class="controls" id="rules"></div>
+<p id="note"></p><details><summary id="receipt"></summary><pre id="proof"></pre></details>
+<small id="limits"></small></main>
+<script>
+// Each clip is a forward, affine placement. All intervals are half-open.
+function shape(value, keys) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).sort().join('|') !== [...keys].sort().join('|') ||
+      !keys.every(k=>Object.hasOwn(value,k))) throw Error('Missing or unsupported field');
+}
+function span(x) {
+  if (!Array.isArray(x) || x.length!==2 || !Number.isSafeInteger(x[0]) ||
+      !Number.isSafeInteger(x[1]) || x[0]<0 || x[1]<=x[0]) throw Error('Invalid span');
+  return x;
+}
+function label(id) {
+  if (typeof id!=='string' || !id.trim() || id.trim()!==id) throw Error('Missing or ambiguous ID');
+}
+function union(ranges) {
+  const out=[];
+  for(const [a,b] of ranges.map(span).sort((p,q)=>p[0]-q[0])) {
+    const last=out.at(-1);
+    if (last && last[1]>=a) last[1]=Math.max(last[1],b);
+    else out.push([a,b]);
+  }
+  return out;
+}
+function project({input:[s,e],output:[u,v]},[a,b]) {
+  const left=Math.max(s,a), right=Math.min(e,b);
+  if (left>=right) return [];
+  const n=BigInt(v-u), d=BigInt(e-s);
+  return [[u+Number(BigInt(left-s)*n/d), u+Number((BigInt(right-s)*n+d-1n)/d)]];
+}
+function subtract([a,b], masks) {
+  const kept=[];
+  for (const [start,end] of masks) {
+    if (start>=b) break;
+    if (start>a) kept.push([a,start]);
+    a=Math.max(a,end);
+    if (a>=b) break;
+  }
+  if (a<b) kept.push([a,b]);
+  return kept;
+}
+
+function audit(plan) {
+  shape(plan,['complete','clips','withheld','mutes']);
+  const {complete,clips,withheld,mutes}=plan;
+  if (complete!==true || ![clips,withheld,mutes].every(Array.isArray) ||
+      !clips.length || !withheld.length) throw Error('Incomplete edit map');
+  const ids=new Set(), sources=new Map();
+  for (const clip of clips) {
+    shape(clip,['id','source','input','output']);
+    label(clip.id); label(clip.source); span(clip.input); span(clip.output);
+    if (ids.has(clip.id)) throw Error('Duplicate clip ID');
+    ids.add(clip.id);
+    sources.set(clip.source,[]);
+  }
+  for (const w of withheld) {
+    shape(w,['source','input']);
+    label(w.source);
+    if (!sources.has(w.source)) throw Error('Unknown source');
+    sources.get(w.source).push(span(w.input));
+  }
+  const masks=union(mutes);
+  const placements=clips.map(clip=>{
+    const mapped=union(sources.get(clip.source).flatMap(w=>project(clip,w)));
+    return {id:clip.id,mapped,remaining:mapped.flatMap(r=>subtract(r,masks))};
+  });
+  const review=union(placements.flatMap(c=>c.remaining));
+  return {placements,review,ticks:review.reduce((sum,[a,b])=>sum+(b-a),0)};
+}
+
+const plan={"complete":true,"clips":[{"id":"main","source":"A","input":[0,4000],"output":[0,4000]},{"id":"bed","source":"B","input":[0,2400],"output":[3600,6000]},{"id":"reprise","source":"A","input":[1600,2400],"output":[5000,5400]}],"withheld":[{"source":"A","input":[1801,2200]}],"mutes":[[1801,2200]]}, cards={"replay":{"note":"# Replay crossfade | 重播与叠轨\n\nWhen a speaker withdraws a passage, locate it by stable source ID and source interval. Inspect every placement, including trailers, speed changes and a quiet layer underneath another clip. One clean track cannot clear the mix. Count every layer as contributing throughout its listed span, even during a fade. Removing a caption, changing volume or muting the first occurrence leaves other placements unaccounted for.\n\nExample: the main cut hides the passage at 1.801–2.200 s. A double-speed reprise of source 1.600–2.400 s starts at 5.000 s. Flag the reprise as well. Keep a separate finding for each contributing clip so an editor can trace the cause.\n\n按源素材编号追踪每一次使用。主轨静音后，还要核对预告、回放和淡入淡出的底层素材。\n","verification":{"ok":true,"version":"knolo-receipt-bundle-v1","type":"openclaw-knolo-query-v1","receiptId":"qr_388126d499c840caad42e6d4","byteSha256":"cff8b85d99dac6083eb538ab8514ea384c12c452d4828a00ae67ade4d0a5c0cf","stateRoot":"sha256-88732ab6c5949380be6c07917c6ae28b82cebefbf306ed934c0036445381ee5d","principal":"box:reader","redactedCaller":true,"integrity":"record-and-replay","decision":"allow"},"citation":{"version":"knolo-verified-answer-v1","bundleSha256":"sha256-725228f5a18130589e4f812b5fe8f0e640e31328457b5b544d1bdbc8aa47a360","pack":{"byteSha256":"cff8b85d99dac6083eb538ab8514ea384c12c452d4828a00ae67ade4d0a5c0cf","stateRoot":"sha256-88732ab6c5949380be6c07917c6ae28b82cebefbf306ed934c0036445381ee5d"}}},"rounding":{"note":"# Outward rounding | 向外取整\n\nUse nonnegative integer ticks and half-open spans [start,end). Intersect the withheld span with the clip in source coordinates first. Touching endpoints have no common duration. For forward linear playback map the clipped endpoints by t = outputStart + (s - sourceStart) × outputLength / sourceLength.\n\nFloor the left endpoint and ceil the right with integer arithmetic. A tick is a cell, so half a tick of exposure still requires review. At double speed, [1801,2200) inside source [1600,2400) laid over output [5000,5400) maps to [5100.5,5300), requiring [5100,5300). Never round both ends to nearest.\n\n先在原素材上求交，再将开头向下取整、结尾向上取整。仅端点相接无需扩大。\n","verification":{"ok":true,"version":"knolo-receipt-bundle-v1","type":"openclaw-knolo-query-v1","receiptId":"qr_3644ea2c0a5340d9b947c866","byteSha256":"cff8b85d99dac6083eb538ab8514ea384c12c452d4828a00ae67ade4d0a5c0cf","stateRoot":"sha256-88732ab6c5949380be6c07917c6ae28b82cebefbf306ed934c0036445381ee5d","principal":"box:reader","redactedCaller":true,"integrity":"record-and-replay","decision":"allow"},"citation":{"version":"knolo-verified-answer-v1","bundleSha256":"sha256-d08d989c62c178b2765238782ee0b683dfc3940fb798702b328645c8be8dc169","pack":{"byteSha256":"cff8b85d99dac6083eb538ab8514ea384c12c452d4828a00ae67ade4d0a5c0cf","stateRoot":"sha256-88732ab6c5949380be6c07917c6ae28b82cebefbf306ed934c0036445381ee5d"}}},"mix":{"note":"# Mix coverage | 成片遮挡\n\nOnly a documented, complete hard mute on the final mix counts in this model. Sort these intervals and union touching or overlapping spans. Subtract the union from each projected finding. A mute strictly inside a finding leaves two pieces. Preserve clip IDs on each remaining piece. Union all remaining pieces again before reporting affected duration so two simultaneous layers do not count twice.\n\nA full mix mute also suppresses unrelated sound. Prefer replacing the restricted source and checking a fresh edit list when other voices must remain audible. Recheck after any change to speed, placement, or final processing.\n\n整段成片静音才按本模型扣除。分轨记来源，合并算总时长，防止多轨重叠重复计时。\n","verification":{"ok":true,"version":"knolo-receipt-bundle-v1","type":"openclaw-knolo-query-v1","receiptId":"qr_4ce43e7242ea44d1b23c6c98","byteSha256":"cff8b85d99dac6083eb538ab8514ea384c12c452d4828a00ae67ade4d0a5c0cf","stateRoot":"sha256-88732ab6c5949380be6c07917c6ae28b82cebefbf306ed934c0036445381ee5d","principal":"box:reader","redactedCaller":true,"integrity":"record-and-replay","decision":"allow"},"citation":{"version":"knolo-verified-answer-v1","bundleSha256":"sha256-c866ed86c345caed59dd741a867106100e97c321aaa3e3d5d8bbb7991641f2aa","pack":{"byteSha256":"cff8b85d99dac6083eb538ab8514ea384c12c452d4828a00ae67ade4d0a5c0cf","stateRoot":"sha256-88732ab6c5949380be6c07917c6ae28b82cebefbf306ed934c0036445381ee5d"}}},"limits":{"note":"# Review boundary | 人工复核\n\nStop on missing provenance, an incomplete edit list, reversed playback, nonlinear retiming, untracked buses or unknown effects. Reverb tails, resampling filters, codec delay and other processing can move sound beyond a nominal edit. Obtain a trustworthy render map or inspect the final output separately. Check captions, alternate channels, project archives and accompanying files independently.\n\nA zero finding means only that the supplied mute spans cover all modeled intersections. Never infer consent, legal rights or permission to release. Keep recordings, identities, real edit lists and sensitive text outside shared queries. A replayable receipt documents the rule retrieved. It cannot validate the actual recording or the inputs.\n\n缺少来源或遇到混响、变速曲线等超出模型的情况，请人工复核。零命中不代表可以发布。\n","verification":{"ok":true,"version":"knolo-receipt-bundle-v1","type":"openclaw-knolo-query-v1","receiptId":"qr_b151d580792747c7a23e818c","byteSha256":"cff8b85d99dac6083eb538ab8514ea384c12c452d4828a00ae67ade4d0a5c0cf","stateRoot":"sha256-88732ab6c5949380be6c07917c6ae28b82cebefbf306ed934c0036445381ee5d","principal":"box:reader","redactedCaller":true,"integrity":"record-and-replay","decision":"allow"},"citation":{"version":"knolo-verified-answer-v1","bundleSha256":"sha256-7dfd4b13da6638f3309543dbf05adc27a94790d8c65de06a9acf8b32b5921e6b","pack":{"byteSha256":"cff8b85d99dac6083eb538ab8514ea384c12c452d4828a00ae67ade4d0a5c0cf","stateRoot":"sha256-88732ab6c5949380be6c07917c6ae28b82cebefbf306ed934c0036445381ee5d"}}}};
+const el=id=>document.getElementById(id);
+let zh=false,mode=1,rule=0;
+const t=(en,cn)=>zh?cn:en;
+function bar(row,[a,b],kind){
+  const strip=document.createElement('i');
+  strip.className=kind;
+  strip.style.left=a/60+'%';
+  strip.style.width=(b-a)/60+'%';
+  strip.title='['+a+', '+b+') ms';
+  row.append(strip);
+}
+function choices(id,labels,index,select){
+  el(id).replaceChildren(...labels.map((label,i)=>{
+    const btn=document.createElement('button');
+    btn.textContent=label;
+    btn.setAttribute('aria-pressed',String(i===index));
+    btn.onclick=()=>{select(i);render();el(id).children[i].focus()};
+    return btn;
+  }));
+}
+function render(){
+  document.documentElement.lang=zh?'zh-CN':'en';
+  el('lang').textContent=t('中文','English');
+  el('title').textContent=t('The cut that came back','删掉的声音，为什么又出现了？');
+  el('intro').textContent=t('A speaker asks to remove 1.801–2.200 s of take A. The editor mutes it in the main interview. What happens when the closing montage reuses A at double speed?','受访者要求删去素材 A 的 1.801 至 2.200 秒。访谈主段已静音，但结尾又用两倍速重播了这段素材。切换下面的静音方案，看看哪里还要复核。');
+  choices('modes',t(['No mute','Main only','Rounded too late','Both covered'],['未静音','只遮主段','起点晚了 1 毫秒','两段都遮住']),mode,i=>mode=i);
+  plan.mutes=[[],[[1801,2200]],[[1801,2200],[5101,5300]],[[1801,2200],[5100,5300]]][mode];
+  const r=audit(plan);
+  el('count').textContent=r.ticks+t(' ms to review',' 毫秒待复核');
+  el('where').textContent=r.review.map(([a,b])=>'['+a+', '+b+') ms').join(' + ')||t('Model only','仅限模型内');
+  el('tracks').replaceChildren();
+  const labels=t(['Main · A','Bed · B','A · 2×','Mix mute'],['主段 A','底轨 B','回放 A ×2','成片静音']);
+  labels.forEach((label,i)=>{
+    const lane=document.createElement('div'),row=document.createElement('div');
+    lane.className='lane'; lane.textContent=label; row.className='track';
+    if(i<3){
+      bar(row,plan.clips[i].output,'');
+      for(const interval of r.placements[i].remaining) bar(row,interval,'risk');
+    } else for(const interval of plan.mutes) bar(row,interval,'mask');
+    lane.append(row);el('tracks').append(lane);
+  });
+  el('legend').textContent=t('Green = placement  /  Stripes = final hard mute  /  Orange = review. Read exact intervals above for subpixel spans.','绿色为素材，斜纹为成片静音，橙色为待复核区间。极窄区间请看上方数字。');
+  el('answer').textContent=t('The reprise starts at 5 s with source position 1.6 s. Its first affected point lands at 5100.5 ms. A mute starting at 5101 misses half a millisecond, so review the entire 5100–5101 cell.','结尾从第 5 秒开始重播素材 A 的第 1.6 秒。受影响的起点落在 5100.5 毫秒。若从 5101 毫秒才静音，会漏掉半毫秒，因此要复核 5100 至 5101 毫秒整个区间。');
+  choices('rules',t(['Replay','Rounding','Mix','Limits'],['重播','取整','混音','边界']),rule,i=>rule=i);
+  const card=Object.values(cards)[rule];
+  const lines=card.note.trim().split('\n\n');
+  el('note').textContent=zh?lines.at(-1):lines.slice(1,-1).join('\n\n');
+  el('receipt').textContent=t('Knolo · saved verification and citation','Knolo · 查看这条规则的验证与引用记录');
+  el('proof').textContent=JSON.stringify([card.verification,card.citation],null,2);
+  el('limits').textContent=t('Synthetic timeline. No recording is loaded. The receipts cover rule retrieval only. Always check the render and permissions separately.','虚构时间轴，未载入录音。凭据仅验证规则检索过程。成片及发布授权需另行检查。');
+}
+el('lang').onclick=()=>{zh=!zh;render()};
+render();
+</script></html>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cuecheck · The cut that came back</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f5ee;color:#193833;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(96%,980px);margin:0 auto;padding:24px 12px 42px}
+header,section,.summary,.controls{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #bbc6bc;padding-bottom:15px;font-weight:700;letter-spacing:.08em}
+h1{font:clamp(32px,5vw,58px)/1.1 Georgia,serif;letter-spacing:-.035em;margin:30px 0 10px}
+p{margin:8px 0 18px;max-width:820px}button{font:inherit;background:transparent;color:inherit;border:1px solid #899f95;border-radius:7px;padding:6px 12px;cursor:pointer}
+button[aria-pressed=true],button:hover{background:#193833;color:white}
+.controls{justify-content:start;gap:6px;font-size:14px}
+article{background:#102e2b;color:#f6f3e9;border-radius:16px;padding:24px;margin:20px 0}
+.summary{margin-bottom:20px}strong{font:600 32px monospace;color:#ffb390}
+.lane{display:grid;grid-template-columns:100px 1fr;align-items:center;margin:9px 0;font-size:14px}
+.track{height:33px;position:relative;background:repeating-linear-gradient(to right,#ffffff16 0 1px,transparent 1px 16.66667%),#ffffff09;border-radius:4px}
+i{position:absolute;top:6px;bottom:6px;border-radius:2px;background:#529988}
+i.mask{background:repeating-linear-gradient(120deg,#efe5c7 0 2px,#59756b 2px 5px);top:3px;bottom:3px}
+i.risk{background:#ff9163;top:1px;bottom:1px}
+.axis{margin-left:100px;display:flex;justify-content:space-between;color:#abc6bc;font:12px monospace}
+small{display:block;color:#4f655c;margin-top:14px}article small{color:#c3d6ce}
+details{border-top:1px solid #b7c3ba;margin-top:12px;padding:12px 0}summary{cursor:pointer;font-weight:600}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 monospace}
+#note{white-space:pre-line}#where{font-family:monospace;font-size:15px}#answer{font-size:17px}
+@media(max-width:600px){.lane{grid-template-columns:75px 1fr}.axis{margin-left:75px}article{padding:14px}.controls{font-size:13px}}
+</style>
+<main><header><span>◒ CUECHECK　 /　 01</span><button id="lang">中文</button></header>
+<h1 id="title"></h1><p id="intro"></p><div id="modes" class="controls"></div>
+<article><div class="summary" aria-live="polite"><strong id="count"></strong><span id="where"></span></div>
+<div id="tracks"></div><div class="axis"><span>0 s</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6 s</span></div>
+<small id="legend"></small></article>
+<p id="answer"></p><div class="controls" id="rules"></div>
+<p id="note"></p><details><summary id="receipt"></summary><pre id="proof"></pre></details>
+<small id="limits"></small></main>
+<script>
+/*AUDIT*/
+/*DATA*/
+const el=id=>document.getElementById(id);
+let zh=false,mode=1,rule=0;
+const t=(en,cn)=>zh?cn:en;
+function bar(row,[a,b],kind){
+  const strip=document.createElement('i');
+  strip.className=kind;
+  strip.style.left=a/60+'%';
+  strip.style.width=(b-a)/60+'%';
+  strip.title='['+a+', '+b+') ms';
+  row.append(strip);
+}
+function choices(id,labels,index,select){
+  el(id).replaceChildren(...labels.map((label,i)=>{
+    const btn=document.createElement('button');
+    btn.textContent=label;
+    btn.setAttribute('aria-pressed',String(i===index));
+    btn.onclick=()=>{select(i);render();el(id).children[i].focus()};
+    return btn;
+  }));
+}
+function render(){
+  document.documentElement.lang=zh?'zh-CN':'en';
+  el('lang').textContent=t('中文','English');
+  el('title').textContent=t('The cut that came back','删掉的声音，为什么又出现了？');
+  el('intro').textContent=t('A speaker asks to remove 1.801–2.200 s of take A. The editor mutes it in the main interview. What happens when the closing montage reuses A at double speed?','受访者要求删去素材 A 的 1.801 至 2.200 秒。访谈主段已静音，但结尾又用两倍速重播了这段素材。切换下面的静音方案，看看哪里还要复核。');
+  choices('modes',t(['No mute','Main only','Rounded too late','Both covered'],['未静音','只遮主段','起点晚了 1 毫秒','两段都遮住']),mode,i=>mode=i);
+  plan.mutes=[[],[[1801,2200]],[[1801,2200],[5101,5300]],[[1801,2200],[5100,5300]]][mode];
+  const r=audit(plan);
+  el('count').textContent=r.ticks+t(' ms to review',' 毫秒待复核');
+  el('where').textContent=r.review.map(([a,b])=>'['+a+', '+b+') ms').join(' + ')||t('Model only','仅限模型内');
+  el('tracks').replaceChildren();
+  const labels=t(['Main · A','Bed · B','A · 2×','Mix mute'],['主段 A','底轨 B','回放 A ×2','成片静音']);
+  labels.forEach((label,i)=>{
+    const lane=document.createElement('div'),row=document.createElement('div');
+    lane.className='lane'; lane.textContent=label; row.className='track';
+    if(i<3){
+      bar(row,plan.clips[i].output,'');
+      for(const interval of r.placements[i].remaining) bar(row,interval,'risk');
+    } else for(const interval of plan.mutes) bar(row,interval,'mask');
+    lane.append(row);el('tracks').append(lane);
+  });
+  el('legend').textContent=t('Green = placement  /  Stripes = final hard mute  /  Orange = review. Read exact intervals above for subpixel spans.','绿色为素材，斜纹为成片静音，橙色为待复核区间。极窄区间请看上方数字。');
+  el('answer').textContent=t('The reprise starts at 5 s with source position 1.6 s. Its first affected point lands at 5100.5 ms. A mute starting at 5101 misses half a millisecond, so review the entire 5100–5101 cell.','结尾从第 5 秒开始重播素材 A 的第 1.6 秒。受影响的起点落在 5100.5 毫秒。若从 5101 毫秒才静音，会漏掉半毫秒，因此要复核 5100 至 5101 毫秒整个区间。');
+  choices('rules',t(['Replay','Rounding','Mix','Limits'],['重播','取整','混音','边界']),rule,i=>rule=i);
+  const card=Object.values(cards)[rule];
+  const lines=card.note.trim().split('\n\n');
+  el('note').textContent=zh?lines.at(-1):lines.slice(1,-1).join('\n\n');
+  el('receipt').textContent=t('Knolo · saved verification and citation','Knolo · 查看这条规则的验证与引用记录');
+  el('proof').textContent=JSON.stringify([card.verification,card.citation],null,2);
+  el('limits').textContent=t('Synthetic timeline. No recording is loaded. The receipts cover rule retrieval only. Always check the render and permissions separately.','虚构时间轴，未载入录音。凭据仅验证规则检索过程。成片及发布授权需另行检查。');
+}
+el('lang').onclick=()=>{zh=!zh;render()};
+render();
+</script></html>

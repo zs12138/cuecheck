@@ -1,0 +1,56 @@
+{
+  "complete": true,
+  "clips": [
+    {
+      "id": "main",
+      "source": "A",
+      "input": [
+        0,
+        4000
+      ],
+      "output": [
+        0,
+        4000
+      ]
+    },
+    {
+      "id": "bed",
+      "source": "B",
+      "input": [
+        0,
+        2400
+      ],
+      "output": [
+        3600,
+        6000
+      ]
+    },
+    {
+      "id": "reprise",
+      "source": "A",
+      "input": [
+        1600,
+        2400
+      ],
+      "output": [
+        5000,
+        5400
+      ]
+    }
+  ],
+  "withheld": [
+    {
+      "source": "A",
+      "input": [
+        1801,
+        2200
+      ]
+    }
+  ],
+  "mutes": [
+    [
+      1801,
+      2200
+    ]
+  ]
+}
